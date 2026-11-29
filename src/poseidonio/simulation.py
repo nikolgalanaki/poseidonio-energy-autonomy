@@ -89,6 +89,7 @@ def pv_sizing_sweep(site: Site, kwp_values, *, climate_scenario: str = "current"
                         gas_kwh_baseline=a["gas_baseline_mwh_fuel"] * 1000,
                         grid_import_kwh=a["grid_import_mwh"] * 1000,
                         grid_export_kwh=a["grid_export_mwh"] * 1000,
+                        self_consumed_kwh=a["self_consumed_mwh"] * 1000,
                         backup_gas_kwh_fuel=a["backup_gas_mwh_fuel"] * 1000,
                         pv_kwp=kwp, hp_kw_th=site.heat_pump.capacity_kw_th)
         rows.append({**a, **econ})

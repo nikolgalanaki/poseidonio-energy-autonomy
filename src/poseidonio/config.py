@@ -19,8 +19,8 @@ class Pool:
     width_m: float
     depth_m: float
     water_temp_c: float          # [ΣΗΘΥΑ]: 24 °C πισίνες 50×21, 31 °C εκμάθησης
-    activity_factor: float       # ASHRAE: 0.5 αδρανής, 0.65 σχολική, 1.0 δημόσια
-    hours_open_per_day: float = 15.0
+    activity_factor: float       # ASHRAE [3]: 0,5 κατοικία, 0,65 πολυκατοικία/θεραπευτική, 0,8 ξενοδοχείο, 1,0 δημόσια
+    hours_open_per_day: float = 18.0  # 05:00–23:00 [ΕΞΕ σ.13]
     indoor: bool = True
     air_speed_ms: float | None = None  # επιβολή για εξωτερική δεξαμενή (άνεμος)
     heated_months: tuple | None = None  # None → site.heating_months, () → αθέρμαντη
@@ -45,12 +45,12 @@ class Hall:
     (με 18 °C το μοντέλο θα υπερέβαινε σημαντικά τη μετρημένη κατανάλωση),
     βλ. §7.6.
     """
-    air_temp_winter_c: float = 26.0  # [ΒΑΘΜΟΝΟΜΗΣΗ· ASHRAE νερό+2 °C]
+    air_temp_winter_c: float = 26.0  # ASHRAE [3]: νερό + 2 °C
     air_temp_summer_c: float = 25.0  # θερινή περίοδος [ΣΗΘΥΑ σ.19]
-    rh_setpoint: float = 0.65        # σχετική υγρασία [ΒΑΘΜΟΝΟΜΗΣΗ· ΕΠΙΒΕΒΑΙΩΣΗ]
+    rh_setpoint: float = 0.60        # σχετική υγρασία: ανώτατο όριο του εύρους 50–60 % της ASHRAE [3]
     air_speed_ms: float = 0.10       # ταχύτητα αέρα πάνω από το νερό (<0.15 m/s)
     heat_recovery_eff: float = 0.60  # βαθμός απόδοσης εναλλάκτη ΚΚΜ [ΕΠΙΒΕΒΑΙΩΣΗ]
-    envelope_ua_w_k: float = 19700   # συνολικό UA κελύφους (W/K) [ΒΑΘΜΟΝΟΜΗΣΗ
+    envelope_ua_w_k: float = 18500   # συνολικό UA κελύφους (W/K) [ΒΑΘΜΟΝΟΜΗΣΗ
                                      # έναντι χειμερινών μηνών, PVGIS TMY]
 
 
@@ -107,8 +107,8 @@ class Economics:
     injection_price_eur_kwh: float = 0.065 # πίστωση Net Billing (χονδρεμπορική)
     boiler_eff: float = 0.90               # μέσος β.α. λεβήτων Buderus [ΣΗΘΥΑ σ.41]
     # CAPEX
-    pv_capex_eur_kwp: float = 750.0
-    hp_capex_eur_kwth: float = 320.0
+    pv_capex_eur_kwp: float = 750.0        # εντός 720–920 €/kWp, εμπορικές στέγες Ελλάδα [SDA]
+    hp_capex_eur_kwth: float = 320.0       # ελληνικοί διαγωνισμοί 2026: ≈285–345 €/kW (Ιωάννινα ΓΓΑ, Ραφήνα)
     balance_capex_eur: float = 150_000.0   # δίκτυα, εναλλάκτες, BMS, μελέτες
     # Λειτουργικά & χρηματοοικονομικά
     opex_pct_capex: float = 0.015
@@ -116,11 +116,19 @@ class Economics:
     lifetime_years: int = 25
     energy_inflation: float = 0.02
     pv_degradation: float = 0.005          # ετήσια απομείωση απόδοσης Φ/Β
+    # Αντικαταστάσεις εξοπλισμού — μόνο στην ανάλυση ευαισθησίας (Πίνακας 9.4)·
+    # ενδεικτικές παραδοχές συγγραφέως, σε σημερινές τιμές:
+    inverter_replacement_year: int = 12     # αντικατάσταση αντιστροφέων Φ/Β· αυστηρότερο από NREL
+    inverter_replacement_frac: float = 0.10 # (0,10 $/W στο 15ο έτος ≈ 5 % του κόστους) [Freeman 2018]
+    hp_overhaul_year: int = 20              # αντικατάσταση Α/Θ 15–20 έτη μετά την εγκατάσταση (DEA)
+    hp_overhaul_frac: float = 0.25          # νέες Α/Θ για τα 5 τελευταία έτη: 5/20 του κόστους
     # Συντελεστές εκπομπών (kg CO2 / kWh) — μεθοδολογία ΙΕΑ κατά τις
-    # σημειώσεις επιβλέποντα «Κεφ. 5: Αποτύπωμα άνθρακα» (μίγμα 2020: 0,406)
-    ef_gas_fuel: float = 0.202             # καύσιμο ΦΑ (ΚΕΝΑΚ/IPCC)
-    ef_grid_2026: float = 0.35             # ελληνικό μίγμα 2026 (ΔΑΠΕΕΠ)
-    ef_grid_2040: float = 0.12             # προβολή ΕΣΕΚ για το 2040
+    # σημειώσεις επιβλέποντα «Κεφ. 5: Αποτύπωμα άνθρακα» (μείγμα 2020: 0,406)
+    ef_gas_fuel: float = 0.202             # καύσιμο ΦΑ: IPCC 2006, 56,1 t CO2/TJ × 3,6 MJ/kWh
+    ef_grid_2026: float = 0.35             # ελληνικό μείγμα 2026 (ΔΑΠΕΕΠ)
+    # 2040: μέση ένταση κατά ΕΣΕΚ (Πίν.-ΕΣ 5: ΦΑ 4,1 + πετρέλαιο 0,2 από 95,1 TWh, με 0,488/0,83 [5])
+    # = 0,0228, × 1,6 (λόγος υπολειπόμενου/μέσου μείγματος ΔΑΠΕΕΠ 2025: 0,360/0,225) ≈ 0,036
+    ef_grid_2040: float = 0.036
 
 
 @dataclass

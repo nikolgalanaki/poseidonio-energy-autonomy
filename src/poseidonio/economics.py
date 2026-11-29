@@ -46,6 +46,54 @@ def payback_period(cashflows: np.ndarray) -> float:
     return k - 1 + (-cum[k - 1]) / (cum[k] - cum[k - 1])
 
 
+def cashflows(econ: Economics, *,
+              gas_kwh_baseline: float,
+              grid_import_kwh: float,
+              grid_export_kwh: float,
+              self_consumed_kwh: float,
+              backup_gas_kwh_fuel: float,
+              capex: float,
+              pv_kwp: float = 0.0,
+              hp_kw_th: float = 0.0,
+              opex_escalation: float = 0.0,
+              replacements: bool = False) -> np.ndarray:
+    """Ονομαστικές ταμειακές ροές 25ετίας (έτος 0 = −CAPEX).
+
+    Ενεργειακές τιμές κλιμακώνονται κατά `energy_inflation`. Η απομείωση των Φ/Β
+    εφαρμόζεται σε όλη την παραγωγή: η χαμένη παραγωγή μειώνει αναλογικά την
+    ιδιοκατανάλωση (που αναπληρώνεται με αγορά από το δίκτυο) και την έγχυση —
+    συντηρητική προσέγγιση. `replacements=True` προσθέτει (ανάλυση ευαισθησίας)
+    ανακατασκευή συμπιεστών Α/Θ και αντικατάσταση αντιστροφέων Φ/Β.
+    """
+    opex = econ.opex_pct_capex * capex
+    n = econ.lifetime_years
+    cf = np.zeros(n + 1)
+    cf[0] = -capex
+    for y in range(1, n + 1):
+        infl = (1 + econ.energy_inflation) ** (y - 1)
+        degr = (1 - econ.pv_degradation) ** (y - 1)
+        imp = grid_import_kwh + self_consumed_kwh * (1 - degr)
+        exp = grid_export_kwh * degr
+        cf[y] = (gas_kwh_baseline * econ.gas_price_eur_kwh * infl
+                 - (imp * econ.grid_price_eur_kwh * infl
+                    - exp * econ.injection_price_eur_kwh * infl
+                    + backup_gas_kwh_fuel * econ.gas_price_eur_kwh * infl)
+                 - opex * (1 + opex_escalation) ** (y - 1))
+    if replacements:
+        for year, cost in replacements_schedule(econ, pv_kwp, hp_kw_th):
+            if year <= n:
+                cf[year] -= cost * (1 + econ.energy_inflation) ** (year - 1)
+    return cf
+
+
+def replacements_schedule(econ: Economics, pv_kwp: float, hp_kw_th: float) -> list:
+    """(έτος, κόστος σε σημερινές τιμές): αντιστροφείς Φ/Β (NREL) και Α/Θ για τα έτη 21–25 (5/20)."""
+    return [(econ.inverter_replacement_year,
+             econ.inverter_replacement_frac * pv_kwp * econ.pv_capex_eur_kwp),
+            (econ.hp_overhaul_year,
+             econ.hp_overhaul_frac * hp_kw_th * econ.hp_capex_eur_kwth)]
+
+
 def evaluate(econ: Economics, *,
              gas_kwh_baseline: float,
              grid_import_kwh: float,
@@ -53,7 +101,9 @@ def evaluate(econ: Economics, *,
              backup_gas_kwh_fuel: float,
              pv_kwp: float,
              hp_kw_th: float,
-             grid_ef: float | None = None) -> dict:
+             grid_ef: float | None = None,
+             self_consumed_kwh: float = 0.0,
+             replacements: bool = False) -> dict:
     """Ετήσιο ενεργειακό ισοζύγιο → οικονομικοί & περιβαλλοντικοί δείκτες.
 
     gas_kwh_baseline: κατανάλωση καυσίμου ΦΑ του σεναρίου αναφοράς (kWh/έτος).
@@ -71,18 +121,12 @@ def evaluate(econ: Economics, *,
                 + backup_gas_kwh_fuel * econ.gas_price_eur_kwh)
     annual_saving = cost_baseline - cost_new - opex
 
-    # Χρηματορροές 25ετίας: ενεργειακός πληθωρισμός στα οφέλη, απομείωση Φ/Β
-    years = np.arange(econ.lifetime_years + 1)
-    cf = np.zeros(econ.lifetime_years + 1)
-    cf[0] = -capex
-    for y in years[1:]:
-        infl = (1 + econ.energy_inflation) ** (y - 1)
-        degr = (1 - econ.pv_degradation) ** (y - 1)
-        cf[y] = (cost_baseline * infl
-                 - (grid_import_kwh * econ.grid_price_eur_kwh * infl
-                    - grid_export_kwh * degr * econ.injection_price_eur_kwh * infl
-                    + backup_gas_kwh_fuel * econ.gas_price_eur_kwh * infl)
-                 - opex)
+    # Χρηματορροές 25ετίας (βλ. cashflows)
+    cf = cashflows(econ, gas_kwh_baseline=gas_kwh_baseline,
+                   grid_import_kwh=grid_import_kwh, grid_export_kwh=grid_export_kwh,
+                   self_consumed_kwh=self_consumed_kwh,
+                   backup_gas_kwh_fuel=backup_gas_kwh_fuel, capex=capex,
+                   pv_kwp=pv_kwp, hp_kw_th=hp_kw_th, replacements=replacements)
 
     co2_baseline = gas_kwh_baseline * econ.ef_gas_fuel
     co2_new = grid_import_kwh * ef_grid + backup_gas_kwh_fuel * econ.ef_gas_fuel

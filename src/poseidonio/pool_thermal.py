@@ -40,8 +40,9 @@ LATENT_KJ_KG = 2430.0     # λανθάνουσα θερμότητα εξάτμι
 SIGMA = 5.67e-8           # W/m²K⁴
 EMISSIVITY_WATER = 0.95
 H_CONV = 3.5              # W/m²K συναγωγή ήρεμου εσωτερικού χώρου
-U_GROUND = 0.45           # W/m²K τοιχώματα δεξαμενής προς έδαφος
-RENEWAL_FRACTION_DAY = 0.02  # ημερήσια ανανέωση νερού (υγειονομική) 2 % όγκου
+U_GROUND = 0.65           # W/m²K προς έδαφος: ΚΕΝΑΚ ΤΟΤΕΕ 20701-1/2017 Πίν. 3.3α, ζώνη Γ (δάπεδο)
+RENEWAL_FRACTION_DAY = 0.02  # 2 % όγκου/ημέρα ≈ 30 L/λουόμενο (UBA, DIN 19643)
+OPEN_HOUR, CLOSE_HOUR = 5, 23  # ωράριο λειτουργίας: κλειστό 23:00–05:00 [ΕΞΕ σ.13]
 
 
 def pool_losses_kw(pool: Pool, t_air_c: np.ndarray, rh_air: np.ndarray,
@@ -101,19 +102,19 @@ def hall_ventilation_kw(m_evap_total_kg_h: np.ndarray, hall_t_c: np.ndarray,
 
 
 def dhw_load_kw(site: Site, hours: pd.DatetimeIndex, t_ground_c: np.ndarray) -> np.ndarray:
-    """Φορτίο ΖΝΧ λουτρών (kW), κατανεμημένο στις ώρες λειτουργίας 07:00–22:00."""
+    """Φορτίο ΖΝΧ λουτρών (kW), κατανεμημένο ομοιόμορφα στις ώρες λειτουργίας 05:00–23:00."""
     d = site.dhw
     daily_kwh = d.users_per_day * d.litres_per_user * CP_WATER \
         * np.maximum(d.supply_temp_c - t_ground_c, 0.0) / 3600.0
-    open_hours = (hours.hour >= 7) & (hours.hour < 22)
-    load = np.where(open_hours, daily_kwh / 15.0, 0.0)
+    open_hours = (hours.hour >= OPEN_HOUR) & (hours.hour < CLOSE_HOUR)
+    load = np.where(open_hours, daily_kwh / (CLOSE_HOUR - OPEN_HOUR), 0.0)
     return load
 
 
 def thermal_demand(site: Site, tmy: pd.DataFrame) -> pd.DataFrame:
     """Συνολική ωριαία θερμική ζήτηση (kW) ανά κατηγορία."""
     hours = tmy.index
-    occupied = ((hours.hour >= 7) & (hours.hour < 22)).astype(bool)
+    occupied = ((hours.hour >= OPEN_HOUR) & (hours.hour < CLOSE_HOUR)).astype(bool)
     heating_on = np.isin(hours.month, site.heating_months)
     space_heating_on = np.isin(hours.month, site.space_heating_months)
     t_ground = tmy["t_ground_c"].to_numpy()
