@@ -1,6 +1,6 @@
 """Ευαισθησία σε μεθοδολογικές παραδοχές — σενάριο S2 (Πίνακας 9.4 της εργασίας).
 
-Εξετάζει πέντε παραδοχές που θα μπορούσαν να μεταβάλουν το συμπέρασμα:
+Εξετάζει έξι παραδοχές που θα μπορούσαν να μεταβάλουν το συμπέρασμα:
   1. Η υφιστάμενη ηλεκτρική κατανάλωση του κέντρου (σταθερό φορτίο βάσης
      80 kW) απορροφά επίσης παραγωγή Φ/Β (αντί μόνο οι Α/Θ).
   2. Μετρημένο ωριαίο προφίλ ΖΝΧ (με ~25 % τη νύχτα) αντί ομοιόμορφης
@@ -8,6 +8,8 @@
   3. CAPEX με ΦΠΑ 24 % (μη εκπιπτόμενος για δημόσιο φορέα).
   4. Κόστος Α/Θ 500 €/kWth αντί 320.
   5. ΦΠΑ 24 % και Α/Θ 500 €/kWth μαζί.
+  6. Αντικατάσταση αντιστροφέων Φ/Β (12ο έτος, 10 % του κόστους Φ/Β) και
+     νέες Α/Θ στο 20ό έτος για τα 5 τελευταία έτη (5/20 = 25 % του κόστους Α/Θ).
 Επιπλέον: κλιμάκωση OPEX 2 %/έτος και εναλλακτικοί συντελεστές εκπομπών (§8.8):
 ΚΘΔ/ΑΘΔ του φυσικού αερίου και μέσο μείγμα παραγωγής 2025 (0,225) / 0,04 το 2040.
 
@@ -27,7 +29,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from poseidonio import Site, load_pvgis_tmy, evaluate
-from poseidonio.economics import npv
+from poseidonio.economics import cashflows, npv
 from poseidonio.heat_pump import electricity_demand
 from poseidonio.pool_thermal import thermal_demand
 from poseidonio.pv_system import pv_production_kw
@@ -63,17 +65,19 @@ def balance(site: Site, tmy: pd.DataFrame, kwp: float, *, dhw_profile: np.ndarra
         "gas_kwh_baseline": q_total / site.econ.boiler_eff,
         "grid_import_kwh": grid_import.sum(),
         "grid_export_kwh": grid_export.sum(),
+        "self_consumed_kwh": sc.sum(),
         "backup_gas_kwh_fuel": hp["q_backup_kw"].sum() / site.heat_pump.backup_gas_eff,
         "self_sufficiency_pct": 100 * np.minimum(pv, p_el).sum() / p_el.sum(),
         "self_consumption_pct": 100 * sc.sum() / pv.sum(),
     }
 
 
-def econ(site: Site, b: dict, kwp: float) -> dict:
+def econ(site: Site, b: dict, kwp: float, replacements: bool = False) -> dict:
     return evaluate(site.econ, gas_kwh_baseline=b["gas_kwh_baseline"],
                     grid_import_kwh=b["grid_import_kwh"], grid_export_kwh=b["grid_export_kwh"],
+                    self_consumed_kwh=b["self_consumed_kwh"],
                     backup_gas_kwh_fuel=b["backup_gas_kwh_fuel"], pv_kwp=kwp,
-                    hp_kw_th=site.heat_pump.capacity_kw_th)
+                    hp_kw_th=site.heat_pump.capacity_kw_th, replacements=replacements)
 
 
 def with_capex(site: Site, *, vat: bool = False, hp_cost: float | None = None) -> Site:
@@ -92,17 +96,11 @@ def npv_opex_escalation(site: Site, b: dict, kwp: float, rate: float = 0.02) -> 
     e = site.econ
     capex = kwp * e.pv_capex_eur_kwp + site.heat_pump.capacity_kw_th * e.hp_capex_eur_kwth \
         + e.balance_capex_eur
-    opex = e.opex_pct_capex * capex
-    cf = [-capex]
-    for y in range(1, e.lifetime_years + 1):
-        infl = (1 + e.energy_inflation) ** (y - 1)
-        degr = (1 - e.pv_degradation) ** (y - 1)
-        cf.append(b["gas_kwh_baseline"] * e.gas_price_eur_kwh * infl
-                  - (b["grid_import_kwh"] * e.grid_price_eur_kwh * infl
-                     - b["grid_export_kwh"] * degr * e.injection_price_eur_kwh * infl
-                     + b["backup_gas_kwh_fuel"] * e.gas_price_eur_kwh * infl)
-                  - opex * (1 + rate) ** (y - 1))
-    return npv(e.discount_rate, np.array(cf))
+    cf = cashflows(e, gas_kwh_baseline=b["gas_kwh_baseline"], grid_import_kwh=b["grid_import_kwh"],
+                   grid_export_kwh=b["grid_export_kwh"], self_consumed_kwh=b["self_consumed_kwh"],
+                   backup_gas_kwh_fuel=b["backup_gas_kwh_fuel"], capex=capex,
+                   opex_escalation=rate)
+    return npv(e.discount_rate, cf)
 
 
 def co2_alternatives(site: Site, tmy: pd.DataFrame, kwp: float) -> None:
@@ -112,14 +110,20 @@ def co2_alternatives(site: Site, tmy: pd.DataFrame, kwp: float) -> None:
     s2 = run_scenario(site, "S2", pv_kwp=kwp, tmy=tmy).annual
     s3 = run_scenario(site, "S3", climate_scenario="rcp45", pv_kwp=kwp, tmy=tmy).annual
     base = s2["gas_baseline_mwh_fuel"] * e.ef_gas_fuel          # t (MWh × kg/kWh)
-    base_hhv = base / 1.11                                      # αν ο μετρητής δίνει ΑΘΔ
     s2_t, s3_t = s2["grid_import_mwh"] * e.ef_grid_2026, s3["grid_import_mwh"] * e.ef_grid_2040
+    chp_gas_t = 6499.0 * e.ef_gas_fuel
     print("\nΕναλλακτικοί συντελεστές εκπομπών (§8.8):")
-    print(f"  Βάση ΚΘΔ {base:.0f} t· σε ΑΘΔ ≈{base_hhv:.0f} t → μείωση S2 {100*(1-s2_t/base_hhv):.0f} %, "
-          f"2040 {100*(1-s3_t/base_hhv):.0f} %")
-    s2_low, s3_low = s2["grid_import_mwh"] * 0.225, s3["grid_import_mwh"] * 0.04
-    print(f"  Μέσο μείγμα 0,225 (2025) / 0,04 (2040): μείωση S2 {100*(1-s2_low/base):.0f} %, "
-          f"2040 {100*(1-s3_low/base):.0f} %")
+    # Αν ο μετρητής εκφράζεται σε ΑΘΔ, η βαθμονομημένη ζήτηση —άρα και η βάση και η
+    # κατανάλωση των Α/Θ— μειώνονται κατά τον ίδιο λόγο (1,11): το ποσοστό μένει ίδιο.
+    print(f"  Βάση ΚΘΔ {base:.0f} t· αν ο μετρητής είναι σε ΑΘΔ: βάση ≈{base/1.11:.0f} t, "
+          f"S2 ≈{s2_t/1.11:.0f} t → μείωση S2 {100*(1-s2_t/base):.0f} % (αμετάβλητη)")
+    s2_low = s2["grid_import_mwh"] * 0.225
+    print(f"  Μέσο μείγμα 2025 (0,225): μείωση S2 {100*(1-s2_low/base):.0f} %")
+    for ef, lab in ((0.12, "καθυστέρηση απανθρακοποίησης"), (0.0228, "μέση ένταση ΕΣΕΚ")):
+        print(f"  2040 με {ef:.3f} ({lab}): S3 {s3['grid_import_mwh']*ef:.0f} t, "
+              f"μείωση {100*(1-s3['grid_import_mwh']*ef/base):.1f} %")
+    for ef in (0.036, 0.12, 0.0228):
+        print(f"  ΣΗΘΥΑ 2040 με {ef:.3f}: {chp_gas_t - 2048.0*ef:.0f} t")
     chp_gas, chp_el, measured = 6499.0, 2048.0, 3729.643 * e.ef_gas_fuel
     print(f"  ΣΗΘΥΑ με 0,225: {chp_gas*e.ef_gas_fuel - chp_el*0.225:.0f} t έναντι {measured:.0f} t (μετρημένη βάση)")
 
@@ -153,6 +157,12 @@ def main() -> None:
     add("CAPEX με ΦΠΑ 24 %", with_capex(site, vat=True), base)
     add("Κόστος Α/Θ 500 €/kWth", with_capex(site, hp_cost=500.0), base)
     add("ΦΠΑ 24 % και Α/Θ 500 €/kWth", with_capex(site, vat=True, hp_cost=500.0), base)
+    e_rep = econ(site, base, args.kwp, replacements=True)
+    rows.append({"Παραδοχή": "Αντικατάσταση αντιστροφέων (12ο έτος) και Α/Θ (20ό, 5/20)",
+                 "NPV (M€)": e_rep["npv_eur"] / 1e6, "IRR (%)": 100 * e_rep["irr"],
+                 "Επανείσπραξη (έτη)": e_rep["payback_years"],
+                 "Αυτονομία (%)": base["self_sufficiency_pct"],
+                 "Ιδιοκατανάλωση (%)": base["self_consumption_pct"]})
 
     df = pd.DataFrame(rows)
     df.round(2).to_csv(RESULTS / "sensitivity_methodology.csv", index=False)

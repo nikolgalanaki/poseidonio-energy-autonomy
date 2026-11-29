@@ -30,6 +30,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
+from poseidonio.greekfmt import install as _greek_numbers
+_greek_numbers()  # ελληνική μορφή αριθμών στα σχήματα
 
 from poseidonio import (Site, synthetic_tmy, load_pvgis_tmy, run_scenario,
                         pv_sizing_sweep, evaluate)
@@ -72,6 +74,7 @@ def main() -> None:
                      gas_kwh_baseline=a["gas_baseline_mwh_fuel"] * 1000,
                      grid_import_kwh=a["grid_import_mwh"] * 1000,
                      grid_export_kwh=a["grid_export_mwh"] * 1000,
+                     self_consumed_kwh=a["self_consumed_mwh"] * 1000,
                      backup_gas_kwh_fuel=a["backup_gas_mwh_fuel"] * 1000,
                      pv_kwp=a["pv_kwp"], hp_kw_th=site.heat_pump.capacity_kw_th,
                      grid_ef=ef_grid)
@@ -128,7 +131,7 @@ def main() -> None:
     fig, ax = plt.subplots(figsize=(9, 5))
     ax.plot(months, monthly(r2["p_el_kw"]).to_numpy(), "o-", label="Ζήτηση Α/Θ")
     ax.plot(months, monthly(r2["pv_kw"]).to_numpy(), "s-", label=f"Παραγωγή Φ/Β {site.pv.kwp:.0f} kWp")
-    ax.plot(months, monthly(r2["self_consumed_kw"]).to_numpy(), "^--", label="Αυτοκατανάλωση")
+    ax.plot(months, monthly(r2["self_consumed_kw"]).to_numpy(), "^--", label="Ιδιοκατανάλωση")
     ax.set_ylabel("MWh ηλεκτρικά / μήνα")
     ax.set_title("Μηνιαίο ηλεκτρικό ισοζύγιο (σενάριο S2)")
     ax.legend()
@@ -145,8 +148,8 @@ def main() -> None:
              color="0.3", fontsize=9, va="bottom")
     ax2 = ax1.twinx()
     ax2.plot(sweep["pv_kwp"], sweep["npv_eur"] / 1e6, "s-", color="tab:green")
-    ax2.set_ylabel("NPV (M€)", color="tab:green")
-    ax1.set_title("Διαστασιολόγηση Φ/Β: αυτονομία και NPV")
+    ax2.set_ylabel("ΚΠΑ (M€)", color="tab:green")
+    ax1.set_title("Διαστασιολόγηση Φ/Β: αυτονομία και ΚΠΑ")
     fig.tight_layout()
     fig.savefig(RESULTS / "fig3_pv_sizing.png", dpi=150)
 
@@ -172,6 +175,7 @@ def main() -> None:
     ax2 = ax.twinx()
     ax2.plot(names, scop, "o-", color="tab:red", linewidth=2)
     ax2.set_ylabel("Εποχιακός βαθμός απόδοσης SCOP", color="tab:red")
+    ax2.set_ylim(3.0, max(scop) + 0.1)  # ο άξονας ξεκινά από 3,0
     ax.set_title("Επίδραση κλιματικής αλλαγής στο σύστημα (2040)")
     fig.tight_layout()
     fig.savefig(RESULTS / "fig5_climate_impact.png", dpi=150)

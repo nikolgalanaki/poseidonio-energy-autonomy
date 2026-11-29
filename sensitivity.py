@@ -25,6 +25,8 @@ import matplotlib.pyplot as plt
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
+from poseidonio.greekfmt import install as _greek_numbers
+_greek_numbers()  # ελληνική μορφή αριθμών στα σχήματα
 
 from poseidonio import Site, synthetic_tmy, load_pvgis_tmy, run_scenario, evaluate
 
@@ -38,6 +40,7 @@ def npv_for(site: Site, tmy, *, kwp: float) -> float:
                  gas_kwh_baseline=a["gas_baseline_mwh_fuel"] * 1000,
                  grid_import_kwh=a["grid_import_mwh"] * 1000,
                  grid_export_kwh=a["grid_export_mwh"] * 1000,
+                 self_consumed_kwh=a["self_consumed_mwh"] * 1000,
                  backup_gas_kwh_fuel=a["backup_gas_mwh_fuel"] * 1000,
                  pv_kwp=kwp, hp_kw_th=site.heat_pump.capacity_kw_th)
     return e["npv_eur"]
@@ -120,8 +123,8 @@ def main() -> None:
     ax.axvline(base_npv / 1e6, color="k", lw=1)
     ax.axvline(0, color="k", lw=0.5, ls="--")
     ax.set_yticks(list(y), df["parameter"])
-    ax.set_xlabel("NPV (M€)")
-    ax.set_title(f"Ανάλυση ευαισθησίας NPV — σενάριο S2 ({args.kwp:.0f} kWp Φ/Β)")
+    ax.set_xlabel("ΚΠΑ (M€)")
+    ax.set_title(f"Ανάλυση ευαισθησίας ΚΠΑ — σενάριο S2 ({args.kwp:.0f} kWp Φ/Β)")
     ax.legend()
     fig.tight_layout()
     fig.savefig(RESULTS / "fig7_sensitivity.png", dpi=150)

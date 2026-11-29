@@ -16,6 +16,7 @@ from poseidonio import Site, load_pvgis_tmy, run_scenario
 from poseidonio.climate import saturation_pressure_kpa, humidity_ratio
 from poseidonio.heat_pump import cop
 from poseidonio.pool_thermal import pool_losses_kw, LATENT_KJ_KG
+from poseidonio.economics import cashflows
 
 ROOT = Path(__file__).parent
 R = ROOT / "results"
@@ -35,7 +36,7 @@ def monthly_breakdown(h: pd.DataFrame) -> pd.DataFrame:
 
 def electric_balance(h: pd.DataFrame) -> pd.DataFrame:
     cols = {"p_el_kw": "Ζήτηση Α/Θ", "pv_kw": "Παραγωγή Φ/Β",
-            "self_consumed_kw": "Αυτοκατανάλωση", "grid_import_kw": "Απορρόφηση",
+            "self_consumed_kw": "Ιδιοκατανάλωση", "grid_import_kw": "Απορρόφηση",
             "grid_export_kw": "Έγχυση"}
     m = h[list(cols)].groupby(h.index.month).sum() / 1000.0
     m.columns = list(cols.values())
@@ -87,18 +88,14 @@ def cashflows_25y() -> pd.DataFrame:
     r = run_scenario(site, "S2", tmy=tmy)
     a = r.annual
     e = site.econ
-    gas = a["gas_baseline_mwh_fuel"] * 1000
-    imp, exp = a["grid_import_mwh"] * 1000, a["grid_export_mwh"] * 1000
     capex = a["pv_kwp"] * e.pv_capex_eur_kwp + site.heat_pump.capacity_kw_th \
         * e.hp_capex_eur_kwth + e.balance_capex_eur
-    opex = e.opex_pct_capex * capex
-    rows = [{"Έτος": 0, "Ταμειακή ροή (€)": -capex}]
-    for y in range(1, e.lifetime_years + 1):
-        infl = (1 + e.energy_inflation) ** (y - 1)
-        degr = (1 - e.pv_degradation) ** (y - 1)
-        cf = gas * e.gas_price_eur_kwh * infl - (imp * e.grid_price_eur_kwh * infl
-             - exp * degr * e.injection_price_eur_kwh * infl) - opex
-        rows.append({"Έτος": y, "Ταμειακή ροή (€)": cf})
+    cf = cashflows(e, gas_kwh_baseline=a["gas_baseline_mwh_fuel"] * 1000,
+                   grid_import_kwh=a["grid_import_mwh"] * 1000,
+                   grid_export_kwh=a["grid_export_mwh"] * 1000,
+                   self_consumed_kwh=a["self_consumed_mwh"] * 1000,
+                   backup_gas_kwh_fuel=a["backup_gas_mwh_fuel"] * 1000, capex=capex)
+    rows = [{"Έτος": y, "Ταμειακή ροή (€)": v} for y, v in enumerate(cf)]
     df = pd.DataFrame(rows)
     df["Παρούσα αξία (€)"] = df["Ταμειακή ροή (€)"] / (1 + e.discount_rate) ** df["Έτος"]
     df["Σωρευτική ροή (€)"] = df["Ταμειακή ροή (€)"].cumsum()

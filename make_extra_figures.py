@@ -18,6 +18,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
+from poseidonio.greekfmt import install as _greek_numbers
+_greek_numbers()  # ελληνική μορφή αριθμών στα σχήματα
 from poseidonio import Site, load_pvgis_tmy
 from poseidonio.climate import TOTEE_THESSALONIKI, MORPHING_2040, saturation_pressure_kpa
 
@@ -99,9 +101,11 @@ def fig_psat() -> None:
         ax.plot(tw, pw, "ro")
         ax.annotate(f"{lbl}\np_w = {pw:.2f} kPa", (tw, pw),
                     textcoords="offset points", xytext=(10, -22))
-    pa = 0.65 * float(saturation_pressure_kpa(26))
+    from poseidonio import Site
+    rh = Site().hall.rh_setpoint
+    pa = rh * float(saturation_pressure_kpa(26))
     ax.axhline(pa, ls="--", c="g", alpha=0.7)
-    ax.annotate(f"p_a αέρα χώρου (26 °C, 65 %) = {pa:.2f} kPa",
+    ax.annotate(f"p_a αέρα χώρου (26 °C, {rh*100:.0f} %) = {pa:.2f} kPa",
                 (1, pa), textcoords="offset points", xytext=(5, 6), color="g")
     ax.set_xlabel("Θερμοκρασία (°C)")
     ax.set_ylabel("Πίεση κορεσμού (kPa)")
@@ -115,24 +119,26 @@ def fig_grid_ef() -> None:
     """Τροχιά συντελεστή εκπομπών ελληνικής ηλεκτροπαραγωγής (Κεφ. 4, §4.6)."""
     fig, ax = plt.subplots(figsize=(8, 4.8))
     # Τιμές που χρησιμοποιεί η μελέτη (συνεχής γραμμή)
-    yrs, efs = [2014, 2020, 2026, 2040], [1.12, 0.406, 0.35, 0.12]
+    yrs, efs = [2014, 2020, 2026, 2040], [1.12, 0.406, 0.35, 0.036]
     ax.plot(yrs, efs, "o-", lw=2, ms=8, color="tab:blue",
-            label="Τιμές της μελέτης (2026: 0,35 · 2040: 0,12)")
+            label="Τιμές της μελέτης (2026: 0,35 · 2040: 0,036)")
     # Αναφορές ΔΑΠΕΕΠ 2025 (σημεία χωρίς γραμμή)
     ax.plot([2025], [0.360], "s", ms=8, color="tab:red",
             label="ΔΑΠΕΕΠ 2025 — υπολειπόμενο μείγμα [27]")
     ax.plot([2025], [0.225], "D", ms=7, color="tab:green",
             label="ΔΑΠΕΕΠ 2025 — μείγμα παραγωγής [27]")
     # Εκτίμηση βάσει ΕΣΕΚ (95,6 % ΑΠΕ το 2035) για το 2040
-    ax.fill_between([2038.5, 2041.5], 0.02, 0.04, color="tab:green", alpha=0.25,
-                    label="Εκτίμηση βάσει ΕΣΕΚ 2040: 0,02–0,04 [16]")
+    ax.plot([2040], [0.0228], "D", ms=7, color="tab:olive",
+            label="ΕΣΕΚ 2040 — μέση ένταση [16], [5]")
+    ax.plot([2040], [0.12], "v", ms=7, color="tab:gray",
+            label="Δυσμενές σενάριο καθυστέρησης (0,12)")
     ax.axhline(0.202, ls="--", c="brown", alpha=0.8)
     ax.text(2012.5, 0.222, "Καύσιμο ΦΑ: 0,202 kg CO₂/kWh (σταθερό)",
             color="brown", fontsize=9)
     notes = {2014: ("ΔΕΗ 2014 [5]\n1,12", (10, -4)),
              2020: ("Μέσο μείγμα 2020 [5]\n0,406", (8, 8)),
              2026: ("0,35", (8, 6)),
-             2040: ("0,12", (8, 6))}
+             2040: ("0,036", (8, 6))}
     for x, y in zip(yrs, efs):
         t, off = notes[x]
         ax.annotate(t, (x, y), textcoords="offset points", xytext=off, fontsize=9)
@@ -207,6 +213,7 @@ def fig_npv_profile() -> None:
         e = evaluate(s.econ, gas_kwh_baseline=a["gas_baseline_mwh_fuel"] * 1000,
                      grid_import_kwh=a["grid_import_mwh"] * 1000,
                      grid_export_kwh=a["grid_export_mwh"] * 1000,
+                     self_consumed_kwh=a["self_consumed_mwh"] * 1000,
                      backup_gas_kwh_fuel=a["backup_gas_mwh_fuel"] * 1000,
                      pv_kwp=a["pv_kwp"], hp_kw_th=s.heat_pump.capacity_kw_th)
         npvs.append(e["npv_eur"] / 1e6)
@@ -220,7 +227,7 @@ def fig_npv_profile() -> None:
                 textcoords="offset points", xytext=(10, 10), color="r")
     ax.axvline(5, ls="--", c="g", alpha=0.7)
     npv5 = float(np.interp(0.05, rates, npvs))
-    ax.annotate(f"r = 5 %\nNPV = {npv5:.2f} M€".replace(".", ","), (5, npv5),
+    ax.annotate(f"r = 5 %\nΚΠΑ = {npv5:.2f} M€".replace(".", ","), (5, npv5),
                 textcoords="offset points", xytext=(10, 10), color="g")
     ax.set_xlabel("Επιτόκιο προεξόφλησης r (%)")
     ax.set_ylabel("ΚΠΑ (M€)")

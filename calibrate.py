@@ -26,6 +26,8 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).parent / "src"))
+from poseidonio.greekfmt import install as _greek_numbers
+_greek_numbers()  # ελληνική μορφή αριθμών στα σχήματα
 
 from poseidonio import Site, synthetic_tmy, load_pvgis_tmy
 from poseidonio.pool_thermal import thermal_demand
